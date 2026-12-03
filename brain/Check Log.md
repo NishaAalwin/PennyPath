@@ -98,3 +98,14 @@ Newest first. One entry per task: date · task · notes checked · result · gap
 - Pushed `feature/azure-vm-deploy` (secret scan first: `.env` ignored; gitleaks flagged only Azure's public built-in role IDs). Push needed the GitHub CLI credential: Windows Credential Manager's token lacked the `workflow` scope.
 - Evidence: PR #1, commit 51c349f: backend, frontend (54 tests), infra (actionlint, shellcheck, `az bicep build`, compose config) and docker (3 images built, Trivy: 0 CRITICAL, proxy 2 HIGH reported) all passed on GitHub. Fixed: placeholder `IMAGE_TAG` was parsed as the number 0 (quoted).
 - Open: CodeQL alert check fails: 5 `js/bad-code-sanitization` + 1 `js/unvalidated-dynamic-method-call`, all in `scripts/browser-e2e.mjs` (local test script from f1670ea, not shipped, values are `JSON.stringify` of test constants). Needs a decision: fix, exclude `scripts/` from CodeQL, or dismiss. Deploy not run yet (needs merge and Azure setup).
+
+## 2026-11-19 · M8 first Deploy run (PR #1 merged to main as 2cb31e5)
+- CI on main 2cb31e5: backend, frontend, infra, docker all passed (run 44494055765).
+- Deploy run 44494740281 started by that CI run: `plan` passed; `images` built api/web/proxy, Trivy passed (no fixable CRITICAL), pushed `ghcr.io/nishaaalwin/pennypath-{api,web,proxy}:2cb31e5…` (76 s, after ~4 min waiting for a runner); `deploy` skipped as designed (no `AZURE_CLIENT_ID`).
+- NOT verified: Azure sign-in, VM deploy, `.env`/image checks on the VM, public health check. Next: create Azure resources (docs/operations.md section 11), Key Vault secrets, 7 repository variables.
+
+## 2026-12-03 · Open-items audit (user: "find what all are not completed yet")
+- Ran: backend 348/348 tests passed; frontend 54/54 tests, lint, build, `npm audit` (0 vulnerabilities) passed on Node 22.1.0.
+- GitHub checked live: secret scanning + push protection on; branch protection, Dependabot alerts, private vulnerability reporting off; 6 open CodeQL alerts on main (all `scripts/browser-e2e.mjs`); 18 open Dependabot PRs (#2-#19).
+- Fixed stale lines in `docs/security.md` (items 2, 3, 7: GitHub settings state, hosting decided, Gmail token is encrypted with `ITokenProtector`).
+- Still open: see unticked items across the notes; Azure subscription (user) blocks M8 deploy verification.
