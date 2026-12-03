@@ -13,7 +13,7 @@ Last updated: 2026-11-02
 | React page rendering the API result in a real browser | Not verified | Headless Edge returned no DOM output; verified indirectly (bundle built with `VITE_API_URL=http://localhost:5000`, CORS header present) |
 | API against the local (non-Docker) PostgreSQL 17 service | Not verified | The `pennypath` login fails because the DB/user hasn't been created yet; optional now that compose Postgres works |
 | GitHub Actions CI | **Verified** | 2026-11-19, PR #1 commit 51c349f: backend, frontend, infra (actionlint, shellcheck, Bicep build, compose config) and docker (build + Trivy, 0 CRITICAL) jobs passed on GitHub. CodeQL alert check fails on pre-existing alerts in `scripts/browser-e2e.mjs` |
-| CD (`deploy.yml`, replaces `cd.yml`) | Linted locally, not run | actionlint and shellcheck clean 2026-11-19; deploys each green `main` commit to the Azure VM. Needs the repo variables listed at the top of `deploy.yml`; until `AZURE_CLIENT_ID` is set it only builds, scans and pushes images |
+| CD (`deploy.yml`, replaces `cd.yml`) | **Partly verified** | 2026-11-19, run 44494740281 on 2cb31e5 (after CI passed on main): `plan` and `images` (build, Trivy scan, push SHA-tagged images to GHCR) succeeded; `deploy` skipped because `AZURE_CLIENT_ID` is not set. The Azure deploy and health check are not verified |
 
 ## Fixes made during verification
 - Docker Desktop could not start because WSL was the old inbox version. Fixed with `wsl --update` (WSL 3.0.1.0 installed), then restarted Docker Desktop.

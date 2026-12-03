@@ -114,3 +114,125 @@ Exit code 1 means a HIGH or CRITICAL finding that already has a fix. After a reb
 **Two-factor login (optional).** Privacy and security tab, "Set up two-factor login": type the key into an authenticator app, enter the 6-digit code, and save the 10 one-time **recovery codes** (shown once). Signing in then needs the password and a code. Lost the phone: use a recovery code, then turn two-factor off and on again for fresh codes. Lost both phone and recovery codes: there is no self-service way back in; an operator would have to clear the account's two-factor settings in the database.
 
 **Your data and deletion.** The same tab downloads everything stored about you as JSON (no password hash or token), and deletes the account and all its data after the password (and a code) is confirmed again. Old backups made before a deletion still contain the account; delete them if that matters.
+
+## 11. Put the app on Azure (first-time setup, step by step)
+
+You do this once. After it, every push to `main` that passes CI deploys itself (`.github/workflows/deploy.yml`).
+Run the commands in **Git Bash** from the project folder (`d:\PennyPath`). Lines starting with `#` are comments.
+
+**What you get:** one Linux VM in Central India running the same docker compose stack, HTTPS with a free Let's Encrypt
+certificate at `https://<dnsLabel>.centralindia.cloudapp.azure.com`, secrets in Azure Key Vault, and no Azure password
+or key stored in GitHub.
+
+**Cost:** the VM (Standard_B2s) runs all the time, plus two small disks and a static IP. Expect very roughly US$40-50 a
+month; check the [Azure pricing calculator](https://azure.microsoft.com/pricing/calculator/) for Central India before
+you start. Step 10 shows how to pause or remove it.
+
+### Step 1: Azure account
+1. Go to https://azure.microsoft.com/free and sign up (needs a phone number and a card). If you use a company Azure
+   account instead, you need the **Owner** role on a resource group, because the template gives permissions to the VM
+   and to GitHub.
+2. Note the email you signed up with; you sign in with it in step 3.
+
+### Step 2: Install the Azure command line
+```bash
+winget install -e --id Microsoft.AzureCLI
+```
+Close Git Bash and open it again, then check: `az version`. Install the Bicep compiler: `az bicep install`.
+
+### Step 3: Sign in
+```bash
+az login                 # a browser opens; sign in; then pick your subscription by number if asked
+az account show -o table # confirms which subscription you are in
+```
+
+### Step 4: Make an SSH key (Azure requires one; SSH itself stays closed)
+```bash
+ssh-keygen -t ed25519 -f ~/.ssh/pennypath_azure -C pennypath-azure   # press Enter twice, or type a passphrase
+```
+Keep `~/.ssh/pennypath_azure` (the private key) on your computer only. Only the `.pub` file goes to Azure.
+
+### Step 5: Choose the web address
+Open `infra/main.bicepparam`. `dnsLabel = 'pennypath-app'` makes the site `https://pennypath-app.centralindia.cloudapp.azure.com`.
+It must be unique in Central India; if step 6 fails with `DnsRecordInUse`, change it (for example `pennypath-<yourname>`)
+and run step 6 again. `githubRepository` must match the GitHub repository exactly (`NishaAalwin/PennyPath`, same capitals).
+
+### Step 6: Create everything in Azure (about 5 minutes)
+```bash
+az group create -n rg-pennypath -l centralindia -o table
+
+export ADMIN_SSH_PUBLIC_KEY="$(cat ~/.ssh/pennypath_azure.pub)"
+export ADMIN_PRINCIPAL_ID="$(az ad signed-in-user show --query id -o tsv)"
+export ADMIN_IP="$(curl -s https://api.ipify.org)"     # your current public IP, let through the Key Vault firewall
+
+az deployment group create -g rg-pennypath -n pennypath -p infra/main.bicepparam \
+  --query properties.outputs -o table
+```
+The last command prints seven values (`SITE_ADDRESS`, `AZURE_VM_NAME`, `AZURE_RESOURCE_GROUP`, `AZURE_KEY_VAULT_NAME`,
+`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`). None of them is a secret. Show them again any time:
+```bash
+az deployment group show -g rg-pennypath -n pennypath --query properties.outputs -o table
+```
+The VM keeps installing Docker for a few minutes after this finishes; that is fine.
+
+### Step 7: Put the app's secrets into Key Vault
+The values are generated on your machine and sent straight to Key Vault. `-o none` stops Azure printing them back.
+```bash
+KV="$(az deployment group show -g rg-pennypath -n pennypath --query properties.outputs.AZURE_KEY_VAULT_NAME.value -o tsv)"
+
+az keyvault secret set --vault-name "$KV" -n postgres-password --value "$(openssl rand -hex 32)" -o none
+az keyvault secret set --vault-name "$KV" -n jwt-key           --value "$(openssl rand -hex 48)" -o none
+```
+If you get `Forbidden`: your permission on the vault takes a few minutes to appear after step 6, so wait 5 minutes and
+retry. If it still fails, your IP may have changed: `az keyvault network-rule add -n "$KV" --ip-address "$(curl -s https://api.ipify.org)"`.
+
+Do **not** change `postgres-password` after the first deploy: the database keeps the first one.
+
+Optional, can be added later (the next deploy picks them up):
+- **Email (needed for real users).** Without it, sign-up confirmation emails go nowhere, so new accounts cannot be verified.
+  Set `smtp-host`, `smtp-port` (for example 587), `smtp-from` (for example `PennyPath <no-reply@your-domain>`), and if
+  your provider needs them `smtp-user` and `smtp-password`, the same way as above.
+- **Gmail import.** Set `google-client-id` and `google-client-secret`, and in Google Cloud Console add the redirect URI
+  `https://<SITE_ADDRESS>/api/gmail/callback` to the OAuth client (section 8).
+
+To keep a hand-typed secret out of your shell history: run `read -rs v`, paste the value, press Enter, then use
+`--value "$v"` and run `unset v` afterwards.
+
+### Step 8: Tell GitHub where to deploy
+Copies the seven values from step 6 into the repository's Actions **variables** (not secrets; they are IDs and names):
+```bash
+for k in SITE_ADDRESS AZURE_VM_NAME AZURE_RESOURCE_GROUP AZURE_KEY_VAULT_NAME AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID; do
+  gh variable set "$k" --body "$(az deployment group show -g rg-pennypath -n pennypath --query "properties.outputs.$k.value" -o tsv)"
+done
+gh variable list
+```
+By hand instead: GitHub, the repository, Settings, Secrets and variables, Actions, **Variables** tab, New repository variable.
+
+### Step 9: Deploy
+```bash
+gh workflow run Deploy --ref main
+gh run watch "$(gh run list --workflow Deploy --limit 1 --json databaseId --jq '.[0].databaseId')"
+```
+All three jobs (plan, images, deploy) should end green. The first deploy can take up to 5 extra minutes while Caddy gets
+the HTTPS certificate. Then open `https://<SITE_ADDRESS>`. From now on every push to `main` deploys by itself.
+
+**Roll back** to an earlier version: `gh workflow run Deploy --ref main -f rollback_sha=<full 40-character commit SHA>`.
+
+### Step 10: Pause or remove
+- Pause (stops the VM charge; disks and IP still cost a little; the site is down): `az vm deallocate -g rg-pennypath -n vm-pennypath`.
+  Start again: `az vm start -g rg-pennypath -n vm-pennypath`.
+- Remove everything, **including the database**: `az group delete -n rg-pennypath`. The Key Vault stays in a deleted state
+  for 90 days (purge protection), so setting up again within 90 days needs a different resource group name (for example
+  `rg-pennypath2`), otherwise the vault name clashes.
+
+### If something goes wrong
+| Message | What to do |
+|---|---|
+| `DnsRecordInUse` in step 6 | Change `dnsLabel` in `infra/main.bicepparam`, run step 6 again |
+| `AuthorizationFailed`, or a role assignment cannot be created, in step 6 | Your account is not Owner of the resource group; ask the subscription owner, or use your own subscription |
+| `MissingSubscriptionRegistration` | `az provider register -n Microsoft.Compute` (likewise `Microsoft.Network`, `Microsoft.KeyVault`, `Microsoft.ManagedIdentity`), wait 2 minutes, retry |
+| `Forbidden` in step 7 | Wait 5 minutes (permissions are slow to appear) or re-add your IP (step 7) |
+| Deploy: `deploy` job skipped | `AZURE_CLIENT_ID` variable missing; redo step 8 |
+| Deploy: Azure login fails (no matching federated identity) | `githubRepository` in `infra/main.bicepparam` does not match the repository name exactly; fix it and rerun step 6 |
+| Deploy: "Key Vault: cannot read secret 'postgres-password'" | Step 7 not done |
+| Deploy: health check times out | Read the log of the "Deploy on the VM" step, then: `az vm run-command invoke -g rg-pennypath -n vm-pennypath --command-id RunShellScript --scripts "cd /opt/pennypath && docker compose ps && docker compose logs --tail 50 proxy api"` |

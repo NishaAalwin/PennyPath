@@ -2,7 +2,7 @@
 id: M8
 release: MVP
 status: in-progress
-verified: compose up verified; full CI green on GitHub on 51c349f (PR #1, 2026-11-19), including actionlint, shellcheck, Bicep build, compose config and image scan; Deploy and Azure not yet verified
+verified: compose up verified; full CI green on GitHub (51c349f PR #1, and 2cb31e5 on main). Deploy run 44494740281 on 2cb31e5: plan and images (build, Trivy, push to GHCR) passed, deploy job skipped (Azure not set up). Azure deployment not yet verified
 ---
 # M8 Deployed with Docker and a CI pipeline
 
@@ -34,7 +34,7 @@ verified: compose up verified; full CI green on GitHub on 51c349f (PR #1, 2026-1
 - [x] CI (every PR and push) also lints the workflows (actionlint), shell scripts (shellcheck) and Bicep, validates the production compose file, and builds and Trivy-scans the three images with the same rule as deploy (fixable CRITICAL blocks, HIGH reported); one scan script (`scripts/scan-images.sh`) serves local, CI and deploy
 - [x] Every job has a timeout; checkout does not keep the token (`persist-credentials: false`); superseded PR runs are cancelled
 - [ ] Migrations still run on start (`Database__MigrateOnStartup`); database and key ring survive a redeploy
-- [ ] `docs/operations.md` explains first-time Azure setup, secrets, the Google redirect URI and rollback
+- [x] `docs/operations.md` section 11 explains first-time Azure setup, secrets, the Google redirect URI, rollback, pausing/removing and common errors (written 2026-11-19; not yet followed end to end)
 
 CI items above are verified on GitHub (51c349f). Deploy items are present in the code and linted, not yet seen working: Deploy has not run (it starts after merge to `main`), and the VM-side `.env`/image checks need a real VM.
 
